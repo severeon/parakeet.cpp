@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -612,6 +613,18 @@ int bind_socket(const std::string &socket_path) {
     if (::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
         const auto message =
             std::string("bind() failed: ") + std::strerror(errno);
+        ::close(fd);
+        throw std::runtime_error(message);
+    }
+
+    // Restrict the socket to the owning user. Without this, the socket
+    // file inherits the process umask (typically 0022 on macOS/Linux),
+    // which leaves it world-connectable. Any local process could send
+    // transcription requests — including requests that read arbitrary
+    // files via `audio_path`. 0600 keeps the surface to UID == owner.
+    if (::chmod(socket_path.c_str(), 0600) < 0) {
+        const auto message =
+            std::string("chmod() on socket failed: ") + std::strerror(errno);
         ::close(fd);
         throw std::runtime_error(message);
     }
