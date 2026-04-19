@@ -655,6 +655,11 @@ void write_all(int fd, const std::string &data) {
     }
 }
 
+// A real request line — even with a large boost_phrases array — rarely
+// exceeds a few KB. 1 MiB is generous headroom that still bounds the
+// per-client allocation a malicious or buggy peer can force.
+constexpr size_t kMaxRequestBytes = 1 * 1024 * 1024;
+
 void handle_client(int client_fd, ServerTranscriber &transcriber) {
     std::string buffer;
     char chunk[4096];
@@ -672,6 +677,18 @@ void handle_client(int client_fd, ServerTranscriber &transcriber) {
         }
 
         buffer.append(chunk, static_cast<size_t>(rv));
+
+        // Cap buffered bytes so a client that never sends a newline can't
+        // OOM the server. Reply with an error and drop the connection.
+        if (buffer.size() > kMaxRequestBytes) {
+            write_all(client_fd,
+                      make_error_response("",
+                                          "request line exceeds " +
+                                              std::to_string(kMaxRequestBytes) +
+                                              " bytes; closing connection"));
+            return;
+        }
+
         size_t newline = std::string::npos;
         while ((newline = buffer.find('\n')) != std::string::npos) {
             std::string line = buffer.substr(0, newline);
